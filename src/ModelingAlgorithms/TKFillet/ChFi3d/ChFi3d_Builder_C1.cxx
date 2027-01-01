@@ -110,6 +110,9 @@
 #include <Geom_BezierCurve.hxx>
 #include <Geom_BoundedSurface.hxx>
 
+#include <algorithm>
+#include <vector>
+
 static double recadre(const double p,
                       const double ref,
                       const bool   isfirst,
@@ -1824,16 +1827,18 @@ void ChFi3d_Builder::PerformIntersectionAtEnd(const int Index)
   //   more than one face
 
   TopOpeBRepDS_DataStructure&                            DStr = myDS->ChangeDS();
-  const int                                              nn   = 15;
   NCollection_List<occ::handle<ChFiDS_Stripe>>::Iterator It;
   It.Initialize(myVDataMap(Index));
   occ::handle<ChFiDS_Stripe>                          stripe = It.Value();
   const occ::handle<ChFiDS_Spine>                     spine  = stripe->Spine();
   NCollection_Sequence<occ::handle<ChFiDS_SurfData>>& SeqFil =
     stripe->ChangeSetOfSurfData()->ChangeSequence();
-  const TopoDS_Vertex& Vtx     = myVDataMap.FindKey(Index);
-  int                  sens    = 0, num, num1;
-  bool                 couture = false, isfirst;
+  const TopoDS_Vertex& Vtx = myVDataMap.FindKey(Index);
+  // Size of the arrays of faces and edges around the vertex. The faces of the vertex are counted
+  // in nface, at most one more is added for a seam or a free boundary.
+  const int nn      = std::max(15, ChFi3d_nbface(myVFMap(Vtx)) + 2);
+  int       sens    = 0, num, num1;
+  bool      couture = false, isfirst;
   // int sense;
   TopoDS_Edge edgelibre1, edgelibre2, EdgeSpine;
   bool        bordlibre;
@@ -2115,11 +2120,13 @@ void ChFi3d_Builder::PerformIntersectionAtEnd(const int Index)
   /**********************************************************************/
 
   int                                      nb = 1, nbface;
-  TopoDS_Edge                              E1, E2, Edge[nn], E, Ei, edgesau;
+  TopoDS_Edge                              E1, E2, E, Ei, edgesau;
+  std::vector<TopoDS_Edge>                 Edge(nn);
   TopoDS_Face                              facesau;
   bool                                     oneintersection1 = false;
   bool                                     oneintersection2 = false;
-  TopoDS_Face                              Face[nn], F, F3;
+  TopoDS_Face                              F, F3;
+  std::vector<TopoDS_Face>                 Face(nn);
   TopoDS_Vertex                            V1, V2, V, Vfin;
   bool                                     findonf1 = false, findonf2 = false;
   NCollection_List<TopoDS_Shape>::Iterator It3;
@@ -2544,16 +2551,19 @@ void ChFi3d_Builder::PerformIntersectionAtEnd(const int Index)
   gp_Pnt2d                   pfil1, pfac1, pfil2, pfac2, pint, pfildeb;
   occ::handle<Geom2d_Curve>  Hc1, Hc2;
   IntCurveSurface_HInter     inters;
-  int                        proledge[nn], prolface[nn + 1]; // last prolface[nn] is for Fd
-  int                        shrink[nn];
-  TopoDS_Face                faceprol[nn];
-  int                        indcurve[nn], indpoint2 = 0, indpoint1 = 0;
-  occ::handle<TopOpeBRepDS_CurvePointInterference>   Interfp1, Interfp2, Interfedge[nn];
-  occ::handle<TopOpeBRepDS_SurfaceCurveInterference> Interfc, InterfPC[nn], InterfPS[nn];
-  double                                             u2, v2, p1, p2, paredge1;
-  double                                             paredge2 = 0., tolex = 1.e-4;
-  bool                                               extend = false;
-  occ::handle<Geom_Surface>                          Sfacemoins1, Sface;
+  std::vector<int>           proledge(nn), prolface(nn + 1); // last prolface[nn] is for Fd
+  std::vector<int>           shrink(nn);
+  std::vector<TopoDS_Face>   faceprol(nn);
+  std::vector<int>           indcurve(nn);
+  int                        indpoint2 = 0, indpoint1 = 0;
+  occ::handle<TopOpeBRepDS_CurvePointInterference>                Interfp1, Interfp2;
+  std::vector<occ::handle<TopOpeBRepDS_CurvePointInterference>>   Interfedge(nn);
+  occ::handle<TopOpeBRepDS_SurfaceCurveInterference>              Interfc;
+  std::vector<occ::handle<TopOpeBRepDS_SurfaceCurveInterference>> InterfPC(nn), InterfPS(nn);
+  double                                                          u2, v2, p1, p2, paredge1;
+  double                                                          paredge2 = 0., tolex = 1.e-4;
+  bool                                                            extend = false;
+  occ::handle<Geom_Surface>                                       Sfacemoins1, Sface;
   /***************************************************************************/
   // calculate intersection of the fillet and each face
   // and storage in the DS
