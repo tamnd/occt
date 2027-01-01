@@ -22,15 +22,14 @@
 
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
-#include <gp_Pnt.hxx>
 #include <Message_Msg.hxx>
 #include <ShapeAnalysis_Edge.hxx>
 #include <ShapeBuild_Edge.hxx>
 #include <ShapeBuild_ReShape.hxx>
 #include <ShapeExtend.hxx>
-#include <ShapeExtend_WireData.hxx>
 #include <ShapeFix_SplitCommonVertex.hxx>
 #include <Standard_Type.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
@@ -38,12 +37,73 @@
 #include <TopoDS_Iterator.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_Vertex.hxx>
-#include <TopoDS_Wire.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <NCollection_DataMap.hxx>
-#include <NCollection_Sequence.hxx>
+#include <NCollection_IndexedDataMap.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <NCollection_List.hxx>
+#include <NCollection_Map.hxx>
 
 IMPLEMENT_STANDARD_RTTIEXT(ShapeFix_SplitCommonVertex, ShapeFix_Root)
+
+namespace
+{
+using VertexMap = NCollection_DataMap<TopoDS_Shape, TopoDS_Shape, TopTools_ShapeMapHasher>;
+
+//! Collects the edges that are connected to the wire at the vertex: the edges of the wire itself
+//! and, step by step, the edges of all wires that have an edge with the collected ones in common.
+//! @param[in]  theWire     wire to start from
+//! @param[in]  theVertex   vertex of the wire
+//! @param[in]  theAllWires all wires of the shape that contain the vertex
+//! @param[out] theEdges    edges that end in the vertex and have to keep the same vertex
+void collectConnectedEdges(const TopoDS_Shape&                   theWire,
+                           const TopoDS_Shape&                   theVertex,
+                           const NCollection_List<TopoDS_Shape>& theAllWires,
+                           NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>& theEdges)
+{
+  const auto anAddEdges = [&](const TopoDS_Shape& theNextWire) {
+    for (TopoDS_Iterator anEdgeIter(theNextWire); anEdgeIter.More(); anEdgeIter.Next())
+    {
+      for (TopoDS_Iterator aVertIter(anEdgeIter.Value()); aVertIter.More(); aVertIter.Next())
+      {
+        if (aVertIter.Value().IsSame(theVertex))
+        {
+          theEdges.Add(anEdgeIter.Value());
+          break;
+        }
+      }
+    }
+  };
+  const auto isConnected = [&](const TopoDS_Shape& theNextWire) {
+    for (TopoDS_Iterator anEdgeIter(theNextWire); anEdgeIter.More(); anEdgeIter.Next())
+    {
+      if (theEdges.Contains(anEdgeIter.Value()))
+      {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  anAddEdges(theWire);
+  NCollection_List<TopoDS_Shape> aRest(theAllWires);
+  for (bool isChanged = true; isChanged;)
+  {
+    isChanged = false;
+    for (NCollection_List<TopoDS_Shape>::Iterator aWireIter(aRest); aWireIter.More();)
+    {
+      if (!isConnected(aWireIter.Value()))
+      {
+        aWireIter.Next();
+        continue;
+      }
+      anAddEdges(aWireIter.Value());
+      aRest.Remove(aWireIter);
+      isChanged = true;
+    }
+  }
+}
+} // namespace
 
 //=================================================================================================
 
@@ -70,99 +130,111 @@ void ShapeFix_SplitCommonVertex::Init(const TopoDS_Shape& S)
 
 void ShapeFix_SplitCommonVertex::Perform()
 {
-  TopAbs_ShapeEnum st = myShape.ShapeType();
-  if (st > TopAbs_FACE)
+  if (myShape.ShapeType() > TopAbs_FACE)
   {
     return;
   }
-  for (TopExp_Explorer itf(myShape, TopAbs_FACE); itf.More(); itf.Next())
+
+  NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>
+    aVertexWires;
+  TopExp::MapShapesAndUniqueAncestors(myShape, TopAbs_VERTEX, TopAbs_WIRE, aVertexWires);
+
+  // new vertices of the edges to be rebuilt: (old vertex -> new vertex) for each edge
+  NCollection_IndexedDataMap<TopoDS_Shape, VertexMap, TopTools_ShapeMapHasher> anEdgeVertices;
+
+  NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> aFaces;
+  for (TopExp_Explorer aFaceExp(myShape, TopAbs_FACE); aFaceExp.More(); aFaceExp.Next())
   {
-    TopoDS_Shape tmpFace = Context()->Apply(itf.Current());
-    TopoDS_Face  F       = TopoDS::Face(tmpFace);
-    if (F.IsNull())
+    const TopoDS_Shape& aFace = aFaceExp.Current();
+    if (!aFaces.Add(aFace))
     {
       continue;
     }
-    // analys face and split if necessary
-    NCollection_Sequence<TopoDS_Shape> wires;
-    for (TopoDS_Iterator itw(F, false); itw.More(); itw.Next())
+
+    // vertices that belong to more than one wire of the face
+    NCollection_IndexedDataMap<TopoDS_Shape,
+                               NCollection_List<TopoDS_Shape>,
+                               TopTools_ShapeMapHasher>
+      aFaceVertexWires;
+    TopExp::MapShapesAndUniqueAncestors(aFace, TopAbs_VERTEX, TopAbs_WIRE, aFaceVertexWires);
+
+    bool isSplit = false;
+    for (int aVertIter = 1; aVertIter <= aFaceVertexWires.Extent(); ++aVertIter)
     {
-      if (itw.Value().ShapeType() != TopAbs_WIRE)
+      const NCollection_List<TopoDS_Shape>& aFaceWires = aFaceVertexWires(aVertIter);
+      if (aFaceWires.Extent() < 2)
       {
         continue;
       }
-      wires.Append(itw.Value());
-    }
-    if (wires.Length() < 2)
-    {
-      continue;
-    }
-    NCollection_DataMap<TopoDS_Shape, TopoDS_Shape, TopTools_ShapeMapHasher> MapVV;
-    MapVV.Clear();
-    for (int nw1 = 1; nw1 < wires.Length(); nw1++)
-    {
-      TopoDS_Wire                       w1    = TopoDS::Wire(wires.Value(nw1));
-      occ::handle<ShapeExtend_WireData> sewd1 = new ShapeExtend_WireData(w1);
-      for (int nw2 = nw1 + 1; nw2 <= wires.Length(); nw2++)
-      {
-        TopoDS_Wire                       w2    = TopoDS::Wire(wires.Value(nw2));
-        occ::handle<ShapeExtend_WireData> sewd2 = new ShapeExtend_WireData(w2);
 
-        for (TopExp_Explorer expv1(w1, TopAbs_VERTEX); expv1.More(); expv1.Next())
+      const TopoDS_Vertex& aVertex = TopoDS::Vertex(aFaceVertexWires.FindKey(aVertIter));
+      const NCollection_List<TopoDS_Shape>& anAllWires = aVertexWires.FindFromKey(aVertex);
+
+      // vertices already used at this point by the previous wires of the face
+      NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> aUsedVertices;
+      // edges connected at the vertex to the previous wires of the face
+      NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> aConnected;
+      for (const TopoDS_Shape& aWire : aFaceWires)
+      {
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> aGroup;
+        collectConnectedEdges(aWire, aVertex, anAllWires, aGroup);
+        if (aGroup.IsEmpty() || aConnected.Contains(aGroup(1)))
         {
-          TopoDS_Vertex V1 = TopoDS::Vertex(expv1.Current());
-          for (TopExp_Explorer expv2(w2, TopAbs_VERTEX); expv2.More(); expv2.Next())
+          // The wires are connected at the vertex through the wires of other faces. A new vertex
+          // for one of them would open the wires of these faces.
+          continue;
+        }
+
+        const VertexMap* aKnown   = anEdgeVertices.Seek(aGroup(1));
+        TopoDS_Shape     aCurrent = aVertex;
+        if (aKnown != nullptr)
+        {
+          aKnown->Find(aVertex, aCurrent);
+        }
+        if (aUsedVertices.Contains(aCurrent))
+        {
+          TopoDS_Vertex aNewVertex;
+          BRep_Builder().MakeVertex(aNewVertex,
+                                    BRep_Tool::Pnt(aVertex),
+                                    BRep_Tool::Tolerance(aVertex));
+          aCurrent = aNewVertex;
+          for (const TopoDS_Shape& anEdge : aGroup)
           {
-            TopoDS_Vertex V2 = TopoDS::Vertex(expv2.Current());
-            if (V1 == V2)
+            VertexMap* aVertices = anEdgeVertices.ChangeSeek(anEdge);
+            if (aVertices == nullptr)
             {
-              // common vertex exists
-              TopoDS_Vertex Vnew;
-              if (MapVV.IsBound(V2))
-              {
-                Vnew = TopoDS::Vertex(MapVV.Find(V2));
-              }
-              else
-              {
-                gp_Pnt       P   = BRep_Tool::Pnt(V2);
-                double       tol = BRep_Tool::Tolerance(V2);
-                BRep_Builder B;
-                B.MakeVertex(Vnew, P, tol);
-                MapVV.Bind(V2, Vnew);
-              }
-              ShapeBuild_Edge    sbe;
-              ShapeAnalysis_Edge sae;
-              for (int ne2 = 1; ne2 <= sewd2->NbEdges(); ne2++)
-              {
-                TopoDS_Edge   E       = sewd2->Edge(ne2);
-                TopoDS_Vertex FV      = sae.FirstVertex(E);
-                TopoDS_Vertex LV      = sae.LastVertex(E);
-                bool          IsCoinc = false;
-                if (FV == V2)
-                {
-                  FV      = Vnew;
-                  IsCoinc = true;
-                }
-                if (LV == V2)
-                {
-                  LV      = Vnew;
-                  IsCoinc = true;
-                }
-                if (IsCoinc)
-                {
-                  TopoDS_Edge NewE = sbe.CopyReplaceVertices(E, FV, LV);
-                  Context()->Replace(E, NewE);
-                }
-              }
+              aVertices = &anEdgeVertices(anEdgeVertices.Add(anEdge, VertexMap()));
             }
+            aVertices->Bind(aVertex, aNewVertex);
           }
+          isSplit = true;
+        }
+        aUsedVertices.Add(aCurrent);
+        for (const TopoDS_Shape& anEdge : aGroup)
+        {
+          aConnected.Add(anEdge);
         }
       }
     }
-    if (!MapVV.IsEmpty())
+    if (isSplit)
     {
-      SendWarning(Message_Msg("Fix.SplitCommonVertex.MSG0"));
+      SendWarning(aFace, Message_Msg("Fix.SplitCommonVertex.MSG0"));
     }
+  }
+
+  ShapeBuild_Edge    aBuilder;
+  ShapeAnalysis_Edge anAnalyzer;
+  for (int anEdgeIter = 1; anEdgeIter <= anEdgeVertices.Extent(); ++anEdgeIter)
+  {
+    const TopoDS_Edge& anEdge    = TopoDS::Edge(anEdgeVertices.FindKey(anEdgeIter));
+    const VertexMap&   aVertices = anEdgeVertices(anEdgeIter);
+    TopoDS_Shape       aFirst    = anAnalyzer.FirstVertex(anEdge);
+    TopoDS_Shape       aLast     = anAnalyzer.LastVertex(anEdge);
+    aVertices.Find(aFirst, aFirst);
+    aVertices.Find(aLast, aLast);
+    const TopoDS_Edge aNewEdge =
+      aBuilder.CopyReplaceVertices(anEdge, TopoDS::Vertex(aFirst), TopoDS::Vertex(aLast));
+    Context()->Replace(anEdge, aNewEdge);
   }
 
   myShape = Context()->Apply(myShape);
