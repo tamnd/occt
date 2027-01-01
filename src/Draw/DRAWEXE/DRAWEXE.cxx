@@ -44,7 +44,9 @@
   #include <XDEDRAW.hxx>
   #include <XSDRAW.hxx>
   #include <XSDRAWDE.hxx>
-  #include <XSDRAWGLTF.hxx>
+  #ifdef HAVE_RAPIDJSON
+    #include <XSDRAWGLTF.hxx>
+  #endif
   #include <XSDRAWIGES.hxx>
   #include <XSDRAWOBJ.hxx>
   #include <XSDRAWPLY.hxx>
@@ -209,7 +211,9 @@ static int Pload(Draw_Interpretor& theDI, int theNbArgs, const char** theArgVec)
     {"STEP", XSDRAWSTEP::Factory},
     {"IGES", XSDRAWIGES::Factory},
     {"PLY", XSDRAWPLY::Factory},
+  #ifdef HAVE_RAPIDJSON
     {"GLTF", XSDRAWGLTF::Factory},
+  #endif
     {"VRML", XSDRAWVRML::Factory},
     {"STL", XSDRAWSTL::Factory},
     {"OBJ", XSDRAWOBJ::Factory},
@@ -224,7 +228,11 @@ static int Pload(Draw_Interpretor& theDI, int theNbArgs, const char** theArgVec)
     {"DATAEXCHANGEKERNEL", {"XSDRAW", "DE"}},
     {"OCAF", {"VISUALIZATION", "OCAFKERNEL"}},
     {"DATAEXCHANGE", {"XDE", "VISUALIZATION"}},
+  #ifdef HAVE_RAPIDJSON
     {"XDE", {"DATAEXCHANGEKERNEL", "XDEDRAW", "STEP", "IGES", "GLTF", "OBJ", "PLY", "STL", "VRML"}},
+  #else
+    {"XDE", {"DATAEXCHANGEKERNEL", "XDEDRAW", "STEP", "IGES", "OBJ", "PLY", "STL", "VRML"}},
+  #endif
     {"ALL", {"MODELING", "OCAFKERNEL", "DATAEXCHANGE"}}};
 
   NCollection_IndexedMap<TCollection_AsciiString> aPlugins;
