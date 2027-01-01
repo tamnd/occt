@@ -40,6 +40,7 @@
 #include <Geom2d_Curve.hxx>
 #include <gp_Pnt2d.hxx>
 #include <Precision.hxx>
+#include <Message_ProgressScope.hxx>
 #include <ShapeFix.hxx>
 #include <Standard_ErrorHandler.hxx>
 #include <Standard_Failure.hxx>
@@ -168,7 +169,7 @@ void ChFi3d_Builder::ExtentAnalyse()
 
 //=================================================================================================
 
-void ChFi3d_Builder::Compute()
+void ChFi3d_Builder::Compute(const Message_ProgressRange& theRange)
 {
 
   // Reset() removes the stripes without a spine that a previous run leaves in the list,
@@ -219,9 +220,17 @@ void ChFi3d_Builder::Compute()
   // preanalysis to evaluate the extensions.
   ExtentAnalyse();
 
+  Message_ProgressScope aProgress(theRange, "Building fillets", 3);
+
   // Construction of the stripe of fillet on each stripe.
-  for (itel.Initialize(myListStripe); itel.More(); itel.Next())
+  Message_ProgressScope aStripeProgress(aProgress.Next(), nullptr, myListStripe.Extent());
+  for (itel.Initialize(myListStripe); itel.More(); itel.Next(), aStripeProgress.Next())
   {
+    if (!aStripeProgress.More())
+    {
+      done = false;
+      return;
+    }
     if (itel.Value()->Spine()->ErrorStatus() == ChFiDS_NonManifoldEdge)
     {
       badstripes.Append(itel.Value());
@@ -257,9 +266,15 @@ void ChFi3d_Builder::Compute()
   // construct fillets on each vertex + feed the Ds
   if (done)
   {
-    int j;
-    for (j = 1; j <= myVDataMap.Extent(); j++)
+    int                   j;
+    Message_ProgressScope aVertexProgress(aProgress.Next(), nullptr, myVDataMap.Extent());
+    for (j = 1; j <= myVDataMap.Extent(); j++, aVertexProgress.Next())
     {
+      if (!aVertexProgress.More())
+      {
+        done = false;
+        return;
+      }
       try
       {
         OCC_CATCH_SIGNALS
@@ -285,6 +300,12 @@ void ChFi3d_Builder::Compute()
     {
       done = badvertices.IsEmpty();
     }
+  }
+
+  if (!aProgress.More())
+  {
+    done = false;
+    return;
   }
 
   NCollection_Map<int> MapIndSo;

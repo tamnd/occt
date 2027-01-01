@@ -29,6 +29,7 @@
 #include <NCollection_Sequence.hxx>
 #include <ChFiDS_StripeMap.hxx>
 #include <ChFiDS_ElSpine.hxx>
+#include <Message_ProgressRange.hxx>
 #include <TopoDS_Shape.hxx>
 #include <Standard_Integer.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
@@ -128,7 +129,10 @@ public:
 
   //! general calculation of geometry on all edges,
   //! topologic reconstruction.
-  Standard_EXPORT void Compute();
+  //! A user break is checked before each stripe, before each vertex and before the topologic
+  //! reconstruction. IsDone() returns false after it, and Compute() can be called again.
+  //! @param[in] theRange progress range of the computation
+  Standard_EXPORT void Compute(const Message_ProgressRange& theRange = Message_ProgressRange());
 
   //! returns True if the computation is success
   Standard_EXPORT bool IsDone() const;
