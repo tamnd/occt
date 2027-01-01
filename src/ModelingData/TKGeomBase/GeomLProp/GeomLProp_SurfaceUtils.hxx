@@ -701,8 +701,10 @@ bool IsCurvatureDefined(Props&        theProps,
 }
 
 //! Require curvature to be defined, throw if not. Returns the given value.
+//! theValue is the field of theProps that IsCurvatureDefined() computes on demand,
+//! so it must be passed by reference and read only after that call.
 template <typename Props>
-double RequireCurvature(Props& theProps, double theValue)
+double RequireCurvature(Props& theProps, const double& theValue)
 {
   if (!theProps.IsCurvatureDefined())
     throw LProp_NotDefined();
@@ -710,8 +712,9 @@ double RequireCurvature(Props& theProps, double theValue)
 }
 
 //! IsUmbilic: checks curvature, then compares min/max.
+//! The values are passed by reference for the same reason as in RequireCurvature().
 template <typename Props>
-bool IsUmbilic(Props& theProps, double theMaxCurv, double theMinCurv)
+bool IsUmbilic(Props& theProps, const double& theMaxCurv, const double& theMinCurv)
 {
   if (!theProps.IsCurvatureDefined())
     throw LProp_NotDefined();

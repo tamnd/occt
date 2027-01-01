@@ -82,6 +82,7 @@ set(OCCT_TKGeomBase_GTests_FILES
   gce_MakeHypr_Test.cxx
   GeomLProp_CLProps2d_Test.cxx
   GeomLProp_CurAndInf2d_Test.cxx
+  GeomLProp_SLProps_Test.cxx
   LProp_CurAndInf_Test.cxx
   GeomConvert_NarrowSpans_Test.cxx
   Approx_MCurvesToBSpCurve_Test.cxx
