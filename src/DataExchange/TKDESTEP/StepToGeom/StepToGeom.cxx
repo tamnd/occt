@@ -2038,10 +2038,9 @@ occ::handle<Geom_Surface> StepToGeom::MakeSurface(const occ::handle<StepGeom_Sur
             }
           }
         }
-        if (aBasisSurface->Continuity() != GeomAbs_C0)
-        {
-          return new Geom_OffsetSurface(aBasisSurface, anOffset);
-        }
+        // The basis can still be C0 here. The constructor accepts it if the tangents are
+        // continuous.
+        return new Geom_OffsetSurface(aBasisSurface, anOffset);
       }
     }
     else if (SS->IsKind(STANDARD_TYPE(StepGeom_SurfaceReplica)))

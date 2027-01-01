@@ -11,18 +11,27 @@
 // Alternatively, this file may be used under the terms of Open CASCADE
 // commercial license or contractual agreement.
 
+#include <GeomToStep_MakeSurface.hxx>
+#include <NCollection_Array1.hxx>
+#include <NCollection_Array2.hxx>
 #include <NCollection_HArray1.hxx>
 #include <Precision.hxx>
+#include <ShapeAlgo.hxx>
+#include <StepData_Factors.hxx>
 #include <StepData_Logical.hxx>
 #include <StepGeom_BSplineCurveWithKnots.hxx>
 #include <StepGeom_BSplineCurveWithKnotsAndRationalBSplineCurve.hxx>
 #include <StepGeom_CartesianPoint.hxx>
 #include <StepGeom_Direction.hxx>
 #include <StepGeom_Line.hxx>
+#include <StepGeom_OffsetSurface.hxx>
+#include <StepGeom_Surface.hxx>
 #include <StepGeom_Vector.hxx>
 #include <StepToGeom.hxx>
 #include <gp_Lin.hxx>
+#include <Geom_BSplineSurface.hxx>
 #include <Geom_Line.hxx>
+#include <Geom_OffsetSurface.hxx>
 #include <TCollection_HAsciiString.hxx>
 
 #include <gtest/gtest.h>
@@ -85,6 +94,57 @@ static occ::handle<StepGeom_BSplineCurveWithKnotsAndRationalBSplineCurve> create
                        StepGeom_KnotType::StepGeom_ktUnspecified,
                        aWeights);
   return aRationalCurve;
+}
+
+// Makes a surface from a profile in the XY plane. The profile has two spans and a C0 knot between
+// them. The surface is linear along Z.
+static occ::handle<Geom_BSplineSurface> createTwoSpanSurface(
+  const NCollection_Array1<gp_Pnt>& theProfile,
+  const NCollection_Array1<double>& theWeights,
+  const double                      theHeight)
+{
+  const int                  aNbPoles = theProfile.Length();
+  const int                  aDegree  = (aNbPoles - 1) / 2;
+  NCollection_Array2<gp_Pnt> aPoles(1, aNbPoles, 1, 2);
+  NCollection_Array2<double> aWeights(1, aNbPoles, 1, 2);
+  for (int aPoleIdx = 1; aPoleIdx <= aNbPoles; ++aPoleIdx)
+  {
+    aPoles(aPoleIdx, 1)   = theProfile(aPoleIdx);
+    aPoles(aPoleIdx, 2)   = theProfile(aPoleIdx).Translated(gp_Vec(0.0, 0.0, theHeight));
+    aWeights(aPoleIdx, 1) = theWeights(aPoleIdx);
+    aWeights(aPoleIdx, 2) = theWeights(aPoleIdx);
+  }
+
+  NCollection_Array1<double> aUKnots(1, 3);
+  NCollection_Array1<int>    aUMults(1, 3);
+  aUKnots(1) = 0.0;
+  aUKnots(2) = 0.5;
+  aUKnots(3) = 1.0;
+  aUMults(1) = aDegree + 1;
+  aUMults(2) = aDegree;
+  aUMults(3) = aDegree + 1;
+
+  NCollection_Array1<double> aVKnots(1, 2);
+  NCollection_Array1<int>    aVMults(1, 2);
+  aVKnots(1) = 0.0;
+  aVKnots(2) = 1.0;
+  aVMults.Init(2);
+  return new Geom_BSplineSurface(aPoles, aWeights, aUKnots, aVKnots, aUMults, aVMults, aDegree, 1);
+}
+
+// Writes an offset of theBasis as a STEP entity and reads it back.
+static occ::handle<Geom_Surface> readOffsetSurface(const occ::handle<Geom_Surface>& theBasis,
+                                                   const double                     theOffset)
+{
+  ShapeAlgo::Init();
+  const StepData_Factors                    aFactors;
+  const GeomToStep_MakeSurface              aBasisMaker(theBasis, aFactors);
+  const occ::handle<StepGeom_OffsetSurface> anOffsetSurface = new StepGeom_OffsetSurface();
+  anOffsetSurface->Init(new TCollection_HAsciiString("offset"),
+                        aBasisMaker.Value(),
+                        theOffset,
+                        StepData_Logical::StepData_LFalse);
+  return StepToGeom::MakeSurface(anOffsetSurface, aFactors);
 }
 } // namespace
 
@@ -269,4 +329,54 @@ TEST(StepToGeomTest, MakeLine_SmallMagnitudeOfVector_IsAllowed)
 
   gp_Lin aLin = aGeomLine->Lin();
   EXPECT_NEAR(aLin.Direction().X(), 1.0, 1e-07);
+}
+
+//==================================================================================================
+
+TEST(StepToGeomTest, MakeSurface_OffsetOfTwoHalfCircles_ReturnsOffsetSurface)
+{
+  // A full cylinder as two half circles of degree 3. The knot between them makes the basis C0, but
+  // its normal is continuous.
+  const double THE_RADIUS = 50.0;
+  const double THE_OFFSET = 20.0;
+  const gp_XY  aDirections[7] =
+    {{1.0, 0.0}, {1.0, 2.0}, {-1.0, 2.0}, {-1.0, 0.0}, {-1.0, -2.0}, {1.0, -2.0}, {1.0, 0.0}};
+  NCollection_Array1<gp_Pnt> aProfile(1, 7);
+  NCollection_Array1<double> aWeights(1, 7);
+  for (int aPoleIdx = 1; aPoleIdx <= 7; ++aPoleIdx)
+  {
+    const gp_XY& aDirection = aDirections[aPoleIdx - 1];
+    aProfile(aPoleIdx)      = gp_Pnt(THE_RADIUS * aDirection.X(), THE_RADIUS * aDirection.Y(), 0.0);
+    aWeights(aPoleIdx)      = (aPoleIdx - 1) % 3 == 0 ? 1.0 : 1.0 / 3.0;
+  }
+  const occ::handle<Geom_BSplineSurface> aBasis = createTwoSpanSurface(aProfile, aWeights, 30.0);
+  ASSERT_EQ(aBasis->Continuity(), GeomAbs_C0);
+
+  const occ::handle<Geom_Surface> aSurface = readOffsetSurface(aBasis, THE_OFFSET);
+  ASSERT_FALSE(aSurface.IsNull());
+  EXPECT_TRUE(aSurface->IsKind(STANDARD_TYPE(Geom_OffsetSurface)));
+  for (int aStep = 0; aStep <= 20; ++aStep)
+  {
+    const gp_Pnt aPoint = aSurface->Value(aStep / 20.0, 0.5);
+    EXPECT_NEAR(std::hypot(aPoint.X(), aPoint.Y()),
+                THE_RADIUS + THE_OFFSET,
+                Precision::Confusion());
+  }
+}
+
+//==================================================================================================
+
+TEST(StepToGeomTest, MakeSurface_OffsetOfKinkedBasis_ReturnsNull)
+{
+  // Two planes of different length with an angle of 0.5 rad. The offset would have a gap.
+  NCollection_Array1<gp_Pnt> aProfile(1, 3);
+  aProfile(1) = gp_Pnt(0.0, 0.0, 0.0);
+  aProfile(2) = gp_Pnt(10.0, 0.0, 0.0);
+  aProfile(3) = gp_Pnt(10.0 + 30.0 * std::cos(0.5), 30.0 * std::sin(0.5), 0.0);
+  NCollection_Array1<double> aWeights(1, 3);
+  aWeights.Init(1.0);
+  const occ::handle<Geom_BSplineSurface> aBasis = createTwoSpanSurface(aProfile, aWeights, 30.0);
+  ASSERT_EQ(aBasis->Continuity(), GeomAbs_C0);
+
+  EXPECT_TRUE(readOffsetSurface(aBasis, 1.0).IsNull());
 }
