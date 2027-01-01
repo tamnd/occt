@@ -95,6 +95,8 @@
 #include <TopTools_ShapeMapHasher.hxx>
 #include <NCollection_Map.hxx>
 
+#include <algorithm>
+
 static bool Choose(
   const NCollection_IndexedDataMap<TopoDS_Face, Draft_FaceInfo, TopTools_ShapeMapHasher>&,
   NCollection_IndexedDataMap<TopoDS_Edge, Draft_EdgeInfo, TopTools_ShapeMapHasher>&,
@@ -716,6 +718,62 @@ bool Draft_Modification::Propagate()
 
 //=================================================================================================
 
+//! Returns the intersection line nearest to the point, and the lines connected to it by their ends.
+static NCollection_Sequence<occ::handle<Geom_Curve>> findConnectedLines(
+  const GeomInt_IntSS& theIntersection,
+  const gp_Pnt&        thePoint)
+{
+  NCollection_Sequence<occ::handle<Geom_Curve>> aRest;
+  int                                           aNearest = 1;
+  double                                        aMinDist = RealLast();
+  for (int aLineIt = 1; aLineIt <= theIntersection.NbLines(); ++aLineIt)
+  {
+    const occ::handle<Geom_Curve>& aLine = theIntersection.Line(aLineIt);
+    aRest.Append(aLine);
+
+    double aDist = std::min(thePoint.SquareDistance(aLine->Value(aLine->FirstParameter())),
+                            thePoint.SquareDistance(aLine->Value(aLine->LastParameter())));
+    const GeomAdaptor_Curve  aCurve(aLine);
+    const ExtremaPC_Solver   anExtrema(aCurve);
+    const ExtremaPC::Result& aResult = anExtrema.Perform(thePoint);
+    for (int anExtIt = 0; anExtIt < static_cast<int>(aResult.NbExt()); ++anExtIt)
+    {
+      aDist = std::min(aDist, aResult[anExtIt].SquareDistance);
+    }
+    if (aDist < aMinDist)
+    {
+      aMinDist = aDist;
+      aNearest = aLineIt;
+    }
+  }
+
+  NCollection_Sequence<occ::handle<Geom_Curve>> aConnected;
+  aConnected.Append(aRest(aNearest));
+  aRest.Remove(aNearest);
+  for (int aLineIt = 1; aLineIt <= aConnected.Length(); ++aLineIt)
+  {
+    const occ::handle<Geom_Curve> aLine    = aConnected(aLineIt);
+    const gp_Pnt                  anEnds[] = {aLine->Value(aLine->FirstParameter()),
+                                              aLine->Value(aLine->LastParameter())};
+    for (int aRestIt = aRest.Length(); aRestIt >= 1; --aRestIt)
+    {
+      const occ::handle<Geom_Curve> aOther = aRest(aRestIt);
+      const gp_Pnt                  aFirst = aOther->Value(aOther->FirstParameter());
+      const gp_Pnt                  aLast  = aOther->Value(aOther->LastParameter());
+      const double                  aTol   = Precision::Confusion();
+      if (anEnds[0].IsEqual(aFirst, aTol) || anEnds[0].IsEqual(aLast, aTol)
+          || anEnds[1].IsEqual(aFirst, aTol) || anEnds[1].IsEqual(aLast, aTol))
+      {
+        aConnected.Append(aOther);
+        aRest.Remove(aRestIt);
+      }
+    }
+  }
+  return aConnected;
+}
+
+//=================================================================================================
+
 void Draft_Modification::Perform()
 {
   if (!badShape.IsNull())
@@ -1172,14 +1230,19 @@ void Draft_Modification::Perform()
             } // if (i2s.Line(1)->DynamicType() != STANDARD_TYPE(Geom_BSplineCurve))
             else // i2s.Line(1) is BSplineCurve
             {
+              // The surfaces can intersect in several separate curves, for example on both nappes
+              // of a cone. Only the lines connected to the one next to the initial edge are used.
+              const NCollection_Sequence<occ::handle<Geom_Curve>> aLines =
+                findConnectedLines(i2s, pfv);
+
               // Find the first curve to glue
               NCollection_Sequence<occ::handle<Geom_Curve>> Candidates;
               if (S1->DynamicType() == STANDARD_TYPE(Geom_CylindricalSurface)
                   || S1->DynamicType() == STANDARD_TYPE(Geom_ConicalSurface))
               {
-                for (i = 1; i <= i2s.NbLines(); i++)
+                for (i = 1; i <= aLines.Length(); i++)
                 {
-                  const occ::handle<Geom_Curve>& aCurve = i2s.Line(i);
+                  const occ::handle<Geom_Curve>& aCurve = aLines(i);
                   gp_Pnt                         Pnt    = aCurve->Value(aCurve->FirstParameter());
                   GeomAPI_ProjectPointOnSurf     projector(Pnt, S1, Precision::Confusion());
                   double                         U, V;
@@ -1208,17 +1271,17 @@ void Draft_Modification::Perform()
                   // errStat = Draft_EdgeRecomputation;
                   // badShape = TopoDS::Edge(ite.Key());
                   // return;
-                  for (i = 1; i <= i2s.NbLines(); i++)
+                  for (i = 1; i <= aLines.Length(); i++)
                   {
-                    Candidates.Append(i2s.Line(i));
+                    Candidates.Append(aLines(i));
                   }
                 }
               }
               else
               {
-                for (i = 1; i <= i2s.NbLines(); i++)
+                for (i = 1; i <= aLines.Length(); i++)
                 {
-                  Candidates.Append(i2s.Line(i));
+                  Candidates.Append(aLines(i));
                 }
               }
 
@@ -1245,11 +1308,11 @@ void Draft_Modification::Perform()
 
               // Glueing
               NCollection_Sequence<occ::handle<Geom_Curve>> Curves;
-              for (i = 1; i <= i2s.NbLines(); i++)
+              for (i = 1; i <= aLines.Length(); i++)
               {
-                if (FirstCurve != i2s.Line(i))
+                if (FirstCurve != aLines(i))
                 {
-                  Curves.Append(i2s.Line(i));
+                  Curves.Append(aLines(i));
                 }
               }
 
