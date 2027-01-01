@@ -691,7 +691,8 @@ static Standard_IStream& operator>>(Standard_IStream& IS, occ::handle<Geom_Offse
   BinTools::GetReal(IS, O);
   occ::handle<Geom_Surface> BS;
   BinTools_SurfaceSet::ReadSurface(IS, BS);
-  S = new Geom_OffsetSurface(BS, O);
+  // The surface passed the check when it was made. Do not check it again.
+  S = new Geom_OffsetSurface(BS, O, true);
   return IS;
 }
 

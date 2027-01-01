@@ -25,9 +25,11 @@
 #include <Geom2d_Line.hxx>
 #include <Geom2d_OffsetCurve.hxx>
 #include <Geom2d_TrimmedCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
 #include <Geom_Circle.hxx>
 #include <Geom_Ellipse.hxx>
 #include <Geom_Line.hxx>
+#include <Geom_OffsetSurface.hxx>
 #include <Geom_TrimmedCurve.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Ax2d.hxx>
@@ -35,6 +37,8 @@
 #include <gp_Dir2d.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Pnt2d.hxx>
+#include <NCollection_Array1.hxx>
+#include <NCollection_Array2.hxx>
 #include <Standard_Failure.hxx>
 #include <TCollection_AsciiString.hxx>
 #include <TopoDS_Compound.hxx>
@@ -283,4 +287,44 @@ TEST(BinToolsShapeReaderTest, SharedShapeReferenceReusesTypePosition)
     aCount = aBuffer.NbReadPositions;
   }
   EXPECT_EQ(aCounts[0], aCounts[1]);
+}
+
+//==================================================================================================
+
+TEST(BinToolsSurfaceSetTest, ReadSurface_OffsetOfC0Basis_RestoresSurface)
+{
+  // Two planes that meet with an angle of 1.e-9 rad. The shape can hold an offset of them, so the
+  // binary format must read it back.
+  const double               THE_ANGLE = 1.e-9;
+  NCollection_Array2<gp_Pnt> aPoles(1, 3, 1, 2);
+  for (int aVIdx = 1; aVIdx <= 2; ++aVIdx)
+  {
+    const double aZ  = 10.0 * (aVIdx - 1);
+    aPoles(1, aVIdx) = gp_Pnt(0.0, 0.0, aZ);
+    aPoles(2, aVIdx) = gp_Pnt(10.0, 0.0, aZ);
+    aPoles(3, aVIdx) = gp_Pnt(20.0, 10.0 * THE_ANGLE, aZ);
+  }
+  NCollection_Array1<double> aUKnots(1, 3), aVKnots(1, 2);
+  NCollection_Array1<int>    aUMults(1, 3), aVMults(1, 2);
+  aUKnots(1) = 0.0;
+  aUKnots(2) = 0.5;
+  aUKnots(3) = 1.0;
+  aVKnots(1) = 0.0;
+  aVKnots(2) = 1.0;
+  aUMults(1) = 2;
+  aUMults(2) = 1;
+  aUMults(3) = 2;
+  aVMults.Init(2);
+  const occ::handle<Geom_BSplineSurface> aBasis =
+    new Geom_BSplineSurface(aPoles, aUKnots, aVKnots, aUMults, aVMults, 1, 1);
+  const occ::handle<Geom_OffsetSurface> aSurface = new Geom_OffsetSurface(aBasis, 2.0, true);
+
+  std::stringstream aStream(std::ios::in | std::ios::out | std::ios::binary);
+  BinTools_OStream  aWriter(aStream);
+  BinTools_SurfaceSet::WriteSurface(aSurface, aWriter);
+  occ::handle<Geom_Surface> aRestored;
+  ASSERT_NO_THROW(BinTools_SurfaceSet::ReadSurface(aStream, aRestored));
+  ASSERT_FALSE(aRestored.IsNull());
+  EXPECT_LT(aRestored->Value(0.25, 0.5).Distance(aSurface->Value(0.25, 0.5)), 1.e-12);
+  EXPECT_LT(aRestored->Value(0.75, 0.5).Distance(aSurface->Value(0.75, 0.5)), 1.e-12);
 }
