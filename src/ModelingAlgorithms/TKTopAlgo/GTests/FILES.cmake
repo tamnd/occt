@@ -21,6 +21,7 @@ set(OCCT_TKTopAlgo_GTests_FILES
   BRepExtrema_ShapeProximity_Test.cxx
   BRepBndLib_Test.cxx
   BRepGProp_Test.cxx
+  BRepLib_FuseEdges_Test.cxx
   BRepLib_MakeWire_Test.cxx
   BRepLib_PointCloudShape_Test.cxx
   BRepLib_Test.cxx
