@@ -282,9 +282,10 @@ occ::handle<TopOpeBRepBuild_HBuilder> BRepFilletAPI_MakeChamfer::Builder() const
 
 //=================================================================================================
 
-void BRepFilletAPI_MakeChamfer::Build(const Message_ProgressRange& /*theRange*/)
+void BRepFilletAPI_MakeChamfer::Build(const Message_ProgressRange& theRange)
 {
-  myBuilder.Compute();
+  NotDone();
+  myBuilder.Compute(theRange);
   if (myBuilder.IsDone())
   {
     Done();
