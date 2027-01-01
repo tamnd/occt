@@ -1201,7 +1201,12 @@ bool BRepLib_FuseEdges::UpdatePCurve(const TopoDS_Edge&                    theOl
       // the pcurve to be samerange we must adapt the parameter of the edge. In general
       // cases cf=ef and cl=el expect for periodic curve if the new edge is going over
       // the value 0.
-      if (!pcurveRebuilt)
+      // The range of an edge on a non-periodic curve must not be moved: cl and el can differ there
+      // by the vertex tolerance, and the moved range can leave the domain of the curve.
+      double                        aC3dFirst = 0.0, aC3dLast = 0.0;
+      const occ::handle<Geom_Curve> aC3d       = BRep_Tool::Curve(theNewEdge, aC3dFirst, aC3dLast);
+      const bool                    isPeriodic = aC3d.IsNull() || aC3d->IsPeriodic();
+      if (!pcurveRebuilt && isPeriodic)
       {
         if (theOldEdge.Orientation() == TopAbs_REVERSED)
         {
